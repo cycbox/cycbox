@@ -409,6 +409,84 @@ fn lua_str_roundtrip() {
     assert_eq!(back.lua_script, Some("print('hi')".into()));
 }
 
+// ---- Message input groups ----
+
+const LUA_WITH_INPUTS: &str = r#"function on_start() end
+--[[
+{
+  "name": "inputs",
+  "configs": [],
+  "message_input_groups": [
+    {
+      "id": "G1",
+      "name": "Group 1",
+      "inputs": [
+        {"input_type": "i2c", "id": "I1", "name": "Scan", "op": "scan", "addr_start": 3, "addr_end": 119, "connection_id": 0}
+      ]
+    }
+  ]
+}
+]]"#;
+
+#[test]
+fn from_lua_str_reads_message_input_groups() {
+    let mv = ManifestValues::from_lua_str(LUA_WITH_INPUTS).unwrap();
+    assert_eq!(mv.message_input_groups.len(), 1);
+    let group = &mv.message_input_groups[0];
+    assert_eq!(group.id, "G1");
+    assert_eq!(group.inputs.len(), 1);
+    assert_eq!(group.inputs[0].input_type(), "i2c");
+    assert_eq!(group.inputs[0].as_value()["op"], "scan");
+}
+
+#[test]
+fn lua_str_roundtrip_message_input_groups() {
+    let mv = ManifestValues::from_lua_str(LUA_WITH_INPUTS).unwrap();
+    let back = ManifestValues::from_lua_str(&mv.to_lua_str().unwrap()).unwrap();
+    assert_eq!(back.message_input_groups, mv.message_input_groups);
+}
+
+#[test]
+fn message_input_groups_omitted_when_empty() {
+    let json = ManifestValues::new().to_json_string().unwrap();
+    assert!(!json.contains("message_input_groups"));
+}
+
+#[test]
+fn message_input_groups_skips_malformed_groups() {
+    let json = r#"{
+        "configs": [{"app": {"app_transport": "tcp_client_transport"}}],
+        "message_input_groups": [
+            {"name": "no id"},
+            {"id": "G2", "name": "Good", "inputs": [{"input_type": "send_text", "raw_value": "hi"}]},
+            "not an object"
+        ]
+    }"#;
+    let mv = ManifestValues::from_json_str(json).unwrap();
+    assert_eq!(mv.configs.len(), 1);
+    assert_eq!(mv.message_input_groups.len(), 1);
+    assert_eq!(mv.message_input_groups[0].id, "G2");
+}
+
+#[test]
+fn message_input_groups_non_array_is_ignored() {
+    let mv = ManifestValues::from_json_str(r#"{"message_input_groups": {"id": "x"}}"#).unwrap();
+    assert!(mv.message_input_groups.is_empty());
+    let mv = ManifestValues::from_json_str(r#"{"message_input_groups": null}"#).unwrap();
+    assert!(mv.message_input_groups.is_empty());
+}
+
+#[test]
+fn example_ch347_loads_message_inputs() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/ch347_i2c_eeprom.lua"
+    );
+    let mv = ManifestValues::load_from_lua_file(path).unwrap();
+    assert_eq!(mv.message_input_groups.len(), 1);
+    assert_eq!(mv.message_input_groups[0].inputs.len(), 4);
+}
+
 // ---- Dashboard ----
 
 #[test]

@@ -45,15 +45,53 @@ pub struct ManifestValues {
 
     /// Message input groups for the send panel
     ///
-    /// Matches the Dart `messageInputGroups` field.
-    // #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde(skip)]
+    /// Matches the Dart `messageInputGroups` field. Inputs are stored in the SDK format the app
+    /// persists (`input_type` + fields). Malformed groups are skipped with a warning on load
+    /// rather than failing the whole file.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_message_input_groups"
+    )]
+    #[schemars(skip)]
     pub message_input_groups: Vec<MessageInputGroup>,
 
     /// Raw dashboard configurations. Each entry is a dashboard with title, icon, and widgets.
     /// Stored as JSON values without parsing widget types.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dashboards: Vec<JsonValue>,
+}
+
+/// Deserialize `message_input_groups` leniently: keep every group that parses, skip (and log)
+/// the ones that do not, and treat a non-array value as no groups.
+fn deserialize_message_input_groups<'de, D>(
+    deserializer: D,
+) -> Result<Vec<MessageInputGroup>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = JsonValue::deserialize(deserializer)?;
+    let items = match raw {
+        JsonValue::Array(items) => items,
+        JsonValue::Null => return Ok(Vec::new()),
+        other => {
+            log::warn!("message_input_groups is not an array ({other}), ignoring it");
+            return Ok(Vec::new());
+        }
+    };
+    Ok(items
+        .into_iter()
+        .enumerate()
+        .filter_map(
+            |(i, item)| match serde_json::from_value::<MessageInputGroup>(item) {
+                Ok(group) => Some(group),
+                Err(e) => {
+                    log::warn!("skipping message input group {i}: {e}");
+                    None
+                }
+            },
+        )
+        .collect())
 }
 
 /// Transport group key migrations for versions < 1.12.0
